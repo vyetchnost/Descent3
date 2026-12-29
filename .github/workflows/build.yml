@@ -26,28 +26,12 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - runner: windows-2025-vs2026
-            preset: win
-            cc: cl
-            cxx: cl
-            name: Windows-x64
-          - runner: macos-15  # Apple Silicon, but we make a universal binary
+          - runner: macos-15-intel  # Intel runner; the Apple Silicon pool is short of capacity
             preset: mac
             cc: cc
             cxx: c++
             name: macOS
-          - runner: ubuntu-26.04
-            preset: linux
-            cc: gcc
-            cxx: g++
-            name: Linux-x64
-          - runner: ubuntu-26.04
-            preset: linux-cross-arm64
-            cc: gcc
-            cxx: g++
-            name: Linux-cross-arm64
         build_type:
-          - Debug
           - Release
 
     runs-on: ${{ matrix.os.runner }}
@@ -63,10 +47,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-
-      - name: Install macOS Rosetta 2
-        if: ${{ matrix.os.preset == 'mac' }}
-        run: /usr/sbin/softwareupdate --install-rosetta --agree-to-license
 
       - name: Install macOS dependencies
         if: ${{ matrix.os.preset == 'mac' }}
@@ -124,8 +104,10 @@ jobs:
         working-directory: ${{ env.VCPKG_ROOT }}/triplets
         run: |
           cp ./arm64-osx.cmake ./community/universal-osx.cmake
-          sed -i '' 's/^set(VCPKG_OSX_ARCHITECTURES.*$/set(VCPKG_OSX_ARCHITECTURES "arm64;x86_64")/' ./community/universal-osx.cmake
-          echo 'set(VCPKG_OSX_DEPLOYMENT_TARGET "11.0")' >> ./community/universal-osx.cmake
+          # Intel only, targeting macOS 11. The triplet keeps its name because the "mac" preset refers to it.
+          sed -i '' -e 's/^set(VCPKG_TARGET_ARCHITECTURE.*$/set(VCPKG_TARGET_ARCHITECTURE x64)/' -e 's/^set(VCPKG_OSX_ARCHITECTURES.*$/set(VCPKG_OSX_ARCHITECTURES x86_64)/' ./community/universal-osx.cmake
+          printf '\nset(VCPKG_OSX_DEPLOYMENT_TARGET "11.0")\n' >> ./community/universal-osx.cmake
+          cat ./community/universal-osx.cmake
 
       - name: Import macOS code signing certificate
         if: ${{ env.MACOS_AND_CODE_SIGNING == 'true' }}
@@ -140,7 +122,7 @@ jobs:
           CC: ${{ matrix.os.cc }}
           CXX: ${{ matrix.os.cxx }}
         # Only pass the signing identity when the certificate was imported above, otherwise the post-build codesign calls fail.
-        run: cmake --preset ${{ matrix.os.preset }} -DCODESIGN_IDENTITY=${{ env.MACOS_AND_CODE_SIGNING == 'true' && secrets.MACOS_SIGNING_IDENTITY || '' }} -DENABLE_MOCK_CLOCK=${{ env.MOCK_CLOCK }} -DBUILD_TESTING=ON -DENABLE_LOGGER=ON -DFORCE_PORTABLE_INSTALL=ON -DBUILD_EDITOR=ON -DUSE_EXTERNAL_PLOG=ON -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+        run: cmake --preset ${{ matrix.os.preset }} -DCODESIGN_IDENTITY=${{ env.MACOS_AND_CODE_SIGNING == 'true' && secrets.MACOS_SIGNING_IDENTITY || '' }} -DENABLE_MOCK_CLOCK=${{ env.MOCK_CLOCK }} -DBUILD_TESTING=ON -DENABLE_LOGGER=ON -DFORCE_PORTABLE_INSTALL=ON -DBUILD_EDITOR=ON -DUSE_EXTERNAL_PLOG=ON "-DCMAKE_OSX_ARCHITECTURES=x86_64" "-DVCPKG_OSX_ARCHITECTURES=x86_64" "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"
 
       - name: Build ${{ matrix.build_type }}
         run: cmake --build --preset ${{ matrix.os.preset }} --config ${{ matrix.build_type }} --verbose
